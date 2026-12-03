@@ -1,0 +1,1533 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>드럼치기 - 어쿠스틱 모션 드럼 스튜디오</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MediaPipe Hands (양손 손끝 모션 인식용) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@500;700;900&display=swap');
+
+    :root {
+      --stage-bg: #0f111a;
+      --accent-gold: #fbbf24;
+      --accent-coral: #f43f5e;
+      --accent-cyan: #22d3ee;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 20%, #1e2235 0%, #090b12 100%);
+      font-family: 'Noto Sans KR', sans-serif;
+      color: #ffffff;
+    }
+
+    .font-display {
+      font-family: 'Jua', 'Noto Sans KR', sans-serif;
+    }
+
+    /* 전체 앱 컨테이너: 상단 바 + 중앙 19:6 무대 */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      padding: clamp(6px, 1.2vh, 14px) clamp(8px, 1.5vw, 20px);
+      gap: clamp(6px, 1vh, 12px);
+    }
+
+    /* 상단 컨트롤 바 */
+    .top-bar {
+      width: 100%;
+      max-width: 1480px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 30;
+    }
+
+    /* 게임 스타일 버튼 (크고 터치하기 쉽게) */
+    .game-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      min-height: 46px;
+      border-radius: 16px;
+      font-weight: 800;
+      font-size: clamp(0.85rem, 1.4vw, 1.05rem);
+      cursor: pointer;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.15s ease, filter 0.15s ease;
+      box-shadow: 0 5px 0 rgba(0, 0, 0, 0.45), 0 8px 18px rgba(0, 0, 0, 0.35);
+      white-space: nowrap;
+    }
+
+    .game-btn:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+
+    .game-btn:active {
+      transform: translateY(3px);
+      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 3px 8px rgba(0, 0, 0, 0.3);
+    }
+
+    .btn-restart {
+      background: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
+      color: #fff;
+      border-color: #fda4af;
+    }
+
+    .btn-camera {
+      background: linear-gradient(135deg, #06b6d4 0%, #2563eb 100%);
+      color: #fff;
+      border-color: #67e8f9;
+    }
+
+    .btn-camera.active {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      border-color: #6ee7b7;
+    }
+
+    .btn-groove {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      color: #fff;
+      border-color: #fde68a;
+    }
+
+    .btn-groove.active {
+      background: linear-gradient(135deg, #a855f7 0%, #7c3aed 100%);
+      border-color: #d8b4fe;
+      animation: groovePulse 0.52s infinite alternate;
+    }
+
+    @keyframes groovePulse {
+      from { box-shadow: 0 5px 0 rgba(0,0,0,0.45), 0 0 12px rgba(168, 85, 247, 0.5); }
+      to   { box-shadow: 0 5px 0 rgba(0,0,0,0.45), 0 0 24px rgba(216, 180, 254, 0.95); }
+    }
+
+    /* 19:6 비율 무대 래퍼 (노트북, 태블릿, 스마트폰 모두 반응형으로 중앙 배치) */
+    .stage-wrapper {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      position: relative;
+    }
+
+    .stage-container {
+      position: relative;
+      width: 100%;
+      max-width: 1520px;
+      /* 요청된 19:6 비율 유지 */
+      aspect-ratio: 19 / 6;
+      max-height: 100%;
+      border-radius: 24px;
+      overflow: hidden;
+      background: radial-gradient(ellipse at 50% 35%, #2a1d3d 0%, #141726 60%, #0a0c14 100%);
+      border: 3px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 20px 55px rgba(0, 0, 0, 0.7),
+        inset 0 0 60px rgba(251, 191, 36, 0.08);
+    }
+
+    /* 세로가 긴 모바일 화면에서도 터치가 너무 작아지지 않도록 유연하게 보정 */
+    @media (max-aspect-ratio: 11/10) {
+      .stage-container {
+        aspect-ratio: auto;
+        width: 100%;
+        height: min(62vh, 520px);
+      }
+    }
+
+    /* 카메라 배경 영상 (거울처럼 좌우 반전 + 드럼 뒤 화면 전체) */
+    #webcam-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0;
+      transition: opacity 0.45s ease;
+      z-index: 1;
+    }
+
+    #webcam-video.visible {
+      opacity: 1;
+    }
+
+    /* 무대 조명 오버레이 (카메라 위에서 드럼이 선명하게 돋보이게 함) */
+    .stage-lighting {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 20% 0%, rgba(56, 189, 248, 0.22), transparent 45%),
+        radial-gradient(circle at 80% 0%, rgba(244, 63, 94, 0.22), transparent 45%),
+        linear-gradient(to top, rgba(8, 10, 18, 0.78) 0%, rgba(8, 10, 18, 0.18) 45%, rgba(8, 10, 18, 0.35) 100%);
+    }
+
+    /* 무대 바닥 빛 반사 */
+    .stage-floor {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 26%;
+      z-index: 3;
+      pointer-events: none;
+      background: radial-gradient(ellipse at 50% 100%, rgba(251, 191, 36, 0.22) 0%, rgba(15, 23, 42, 0.65) 70%);
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* 어쿠스틱 드럼 세트 레이어 (중앙 맨 앞) */
+    .drum-kit-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    /* 개별 드럼 패드 버튼 */
+    .drum-pad {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.07s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.08s ease;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+    }
+
+    .drum-pad svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.6));
+      pointer-events: none;
+    }
+
+    /* 타격 시 바운스 및 발광 애니메이션 */
+    .drum-pad.hit {
+      transform: translate(-50%, -50%) scale(1.13);
+      filter: brightness(1.32) drop-shadow(0 0 18px rgba(251, 191, 36, 0.9));
+    }
+
+    .drum-pad.cymbal.hit {
+      transform: translate(-50%, -50%) scale(1.1) rotate(-4deg);
+      filter: brightness(1.38) drop-shadow(0 0 22px rgba(253, 224, 71, 0.95));
+    }
+
+    /* 드럼 이름 라벨 */
+    .drum-label {
+      position: absolute;
+      bottom: -8px;
+      background: rgba(10, 14, 26, 0.82);
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      color: #fef08a;
+      font-weight: 800;
+      font-size: clamp(0.62rem, 1.05vw, 0.88rem);
+      padding: 2px 9px;
+      border-radius: 999px;
+      pointer-events: none;
+      white-space: nowrap;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+    }
+
+    /* 이펙트 및 손끝 드럼 스틱 오버레이 캔버스 */
+    #fx-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    /* 하단 리듬 가이드 & 상태 바 */
+    .bottom-bar {
+      width: 100%;
+      max-width: 1480px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: clamp(0.75rem, 1.15vw, 0.92rem);
+      color: #cbd5e1;
+      z-index: 30;
+    }
+
+    .beat-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.2);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      transition: transform 0.08s ease, background 0.08s ease;
+    }
+
+    .beat-dot.active {
+      background: #fbbf24;
+      border-color: #fef08a;
+      transform: scale(1.35);
+      box-shadow: 0 0 12px #fbbf24;
+    }
+
+    /* 커스텀 알림 토스트 (alert 대신 사용) */
+    #toast-msg {
+      position: fixed;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      background: rgba(15, 23, 42, 0.94);
+      border: 2px solid #38bdf8;
+      color: #f8fafc;
+      padding: 10px 22px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      z-index: 100;
+      text-align: center;
+      max-width: 90vw;
+    }
+
+    #toast-msg.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 상단 바: 타이틀, 점수/콤보, 다시 연주 하기 & 카메라/리듬 버튼 -->
+    <header class="top-bar">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 bg-white/10 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-white/15">
+          <span class="text-2xl" aria-hidden="true">🥁</span>
+          <div>
+            <h1 class="font-display text-lg sm:text-xl leading-none text-amber-300 tracking-wide">드럼치기</h1>
+            <p class="text-[11px] sm:text-xs text-slate-300 leading-tight">모션 &amp; 멀티터치 어쿠스틱 드럼</p>
+          </div>
+        </div>
+
+        <!-- 연주 카운터 -->
+        <div class="flex items-center gap-3 bg-slate-900/75 backdrop-blur-md px-4 py-2 rounded-2xl border border-amber-400/30">
+          <div class="text-center">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">타격 수</div>
+            <div id="hit-count" class="font-display text-lg sm:text-xl text-white leading-none">0</div>
+          </div>
+          <div class="w-px h-6 bg-white/15"></div>
+          <div class="text-center">
+            <div class="text-[10px] text-amber-300 font-bold uppercase">연속 리듬</div>
+            <div id="combo-count" class="font-display text-lg sm:text-xl text-amber-400 leading-none">0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 큰 터치 버튼 그룹 -->
+      <div class="flex items-center flex-wrap gap-2 sm:gap-3">
+        <button id="btn-restart" class="game-btn btn-restart" type="button" aria-label="다시 연주 하기">
+          <span>🔄</span>
+          <span>다시 연주 하기</span>
+        </button>
+
+        <button id="btn-camera" class="game-btn btn-camera" type="button" aria-label="카메라 모션 켜기 및 끄기">
+          <span id="cam-icon">📷</span>
+          <span id="cam-text">모션 카메라 켜기</span>
+        </button>
+
+        <button id="btn-groove" class="game-btn btn-groove" type="button" aria-label="보통빠르게 리듬 반주 켜기 및 끄기">
+          <span>🎵</span>
+          <span id="groove-text">리듬 반주 (115 BPM)</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 중앙 19:6 어쿠스틱 드럼 무대 -->
+    <main class="stage-wrapper">
+      <div id="stage" class="stage-container">
+        <!-- 1. 거울처럼 좌우 반전된 카메라 배경 -->
+        <video id="webcam-video" playsinline autoplay muted></video>
+
+        <!-- 2. 무대 조명 및 바닥 -->
+        <div class="stage-lighting"></div>
+        <div class="stage-floor"></div>
+
+        <!-- 3. 중앙 맨 앞 어쿠스틱 드럼 세트 (JS에서 반응형 SVG로 생성) -->
+        <div id="drum-kit-layer" class="drum-kit-layer"></div>
+
+        <!-- 4. 손끝 드럼 스틱 & 타격 이펙트 캔버스 -->
+        <canvas id="fx-canvas"></canvas>
+
+        <!-- 카메라 로딩/안내 배지 -->
+        <div id="camera-status-badge" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-25 bg-black/70 backdrop-blur-md text-cyan-200 border border-cyan-400/40 px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold pointer-events-none">
+          ✋ 양손을 카메라에 비추면 손끝에 드럼 스틱이 나타납니다!
+        </div>
+      </div>
+    </main>
+
+    <!-- 하단 리듬 가이드 & 조작 안내 -->
+    <footer class="bottom-bar">
+      <div class="flex items-center gap-2 bg-white/5 px-3 py-1.5 rounded-xl border border-white/10">
+        <span class="font-bold text-amber-300">템포: 보통 빠르게 (제한시간 없음)</span>
+        <div class="flex items-center gap-1.5 ml-2" aria-label="박자 표시등">
+          <div class="beat-dot" id="beat-0"></div>
+          <div class="beat-dot" id="beat-1"></div>
+          <div class="beat-dot" id="beat-2"></div>
+          <div class="beat-dot" id="beat-3"></div>
+        </div>
+      </div>
+
+      <div class="text-slate-300 text-xs sm:text-sm">
+        💡 <strong class="text-white">양손 모션</strong> · <strong class="text-white">멀티터치</strong> · <strong class="text-white">마우스</strong> · 키보드(<code class="text-amber-300">A S D F Space J K L</code>) 동시 지원
+      </div>
+    </footer>
+  </div>
+
+  <!-- 커스텀 토스트 메시지 -->
+  <div id="toast-msg" role="status" aria-live="polite"></div>
+
+  <script>
+    /**
+     * =========================================================================
+     * [드럼치기] 어쿠스틱 모션 & 멀티터치 드럼 게임
+     * - Web Audio API 기반 고품질 어쿠스틱 드럼 신시사이저 (외부 음원 불필요, 제로 지연)
+     * - MediaPipe Hands 기반 양손 손끝 실시간 추적 + 손끝 드럼 스틱 렌더링
+     * - 카메라 사용 중에도 멀티터치 / 마우스 / 키보드 완벽 동시 연주 지원
+     * =========================================================================
+     */
+
+    // -------------------------------------------------------------------------
+    // 1. 유틸리티: 커스텀 토스트 알림 (alert 미사용)
+    // -------------------------------------------------------------------------
+    let toastTimer = null;
+    function showToast(message, duration = 2600) {
+      const el = document.getElementById('toast-msg');
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('show');
+      }, duration);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Web Audio API 어쿠스틱 드럼 사운드 엔진
+    // -------------------------------------------------------------------------
+    class AcousticDrumEngine {
+      constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+        this.noiseBuffer = null;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+
+          // 마스터 컴프레서 (양손 동시 연타 시 소리 깨짐 방지 및 펀치감 강화)
+          const compressor = this.ctx.createDynamicsCompressor();
+          compressor.threshold.setValueAtTime(-12, this.ctx.currentTime);
+          compressor.knee.setValueAtTime(18, this.ctx.currentTime);
+          compressor.ratio.setValueAtTime(6, this.ctx.currentTime);
+          compressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+          compressor.release.setValueAtTime(0.18, this.ctx.currentTime);
+
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.setValueAtTime(0.9, this.ctx.currentTime);
+
+          this.masterGain.connect(compressor);
+          compressor.connect(this.ctx.destination);
+
+          // 화이트 노이즈 버퍼 사전 생성 (스네어, 심벌용)
+          const bufferSize = this.ctx.sampleRate * 2;
+          this.noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+          const data = this.noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = Math.random() * 2 - 1;
+          }
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      play(drumId, velocity = 1.0) {
+        this.init();
+        const now = this.ctx.currentTime;
+        const vel = Math.min(1.15, Math.max(0.35, velocity));
+
+        switch (drumId) {
+          case 'kick':     this.playKick(now, vel); break;
+          case 'snare':    this.playSnare(now, vel); break;
+          case 'hihat':    this.playHiHat(now, vel); break;
+          case 'crash':    this.playCrash(now, vel); break;
+          case 'ride':     this.playRide(now, vel); break;
+          case 'tomHigh':  this.playTom(now, 245, 130, 0.34, vel); break;
+          case 'tomMid':   this.playTom(now, 178, 92, 0.42, vel); break;
+          case 'tomFloor': this.playTom(now, 125, 62, 0.56, vel); break;
+        }
+      }
+
+      // 베이스 킥 드럼 (묵직한 저음 + 어쿠스틱 비터 어택)
+      playKick(now, vel) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(155, now);
+        osc.frequency.exponentialRampToValueAtTime(44, now + 0.12);
+        osc.frequency.exponentialRampToValueAtTime(32, now + 0.42);
+
+        gain.gain.setValueAtTime(1.15 * vel, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.5);
+
+        // 어쿠스틱 비터 클릭음
+        const clickOsc = this.ctx.createOscillator();
+        const clickGain = this.ctx.createGain();
+        clickOsc.type = 'triangle';
+        clickOsc.frequency.setValueAtTime(900, now);
+        clickOsc.frequency.exponentialRampToValueAtTime(120, now + 0.025);
+        clickGain.gain.setValueAtTime(0.45 * vel, now);
+        clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+        clickOsc.connect(clickGain);
+        clickGain.connect(this.masterGain);
+        clickOsc.start(now);
+        clickOsc.stop(now + 0.035);
+      }
+
+      // 스네어 드럼 (우드 쉘 울림 + 스내피 와이어 노이즈)
+      playSnare(now, vel) {
+        // 스네어 와이어 노이즈
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+        const hpFilter = this.ctx.createBiquadFilter();
+        hpFilter.type = 'highpass';
+        hpFilter.frequency.setValueAtTime(1200, now);
+
+        const bpFilter = this.ctx.createBiquadFilter();
+        bpFilter.type = 'bandpass';
+        bpFilter.frequency.setValueAtTime(2800, now);
+        bpFilter.Q.setValueAtTime(0.8, now);
+
+        const noiseGain = this.ctx.createGain();
+        noiseGain.gain.setValueAtTime(0.85 * vel, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+        noise.connect(hpFilter);
+        hpFilter.connect(bpFilter);
+        bpFilter.connect(noiseGain);
+        noiseGain.connect(this.masterGain);
+        noise.start(now);
+        noise.stop(now + 0.26);
+
+        // 드럼 바디 톤
+        const body = this.ctx.createOscillator();
+        const bodyGain = this.ctx.createGain();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(215, now);
+        body.frequency.exponentialRampToValueAtTime(115, now + 0.11);
+
+        bodyGain.gain.setValueAtTime(0.7 * vel, now);
+        bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+        body.connect(bodyGain);
+        bodyGain.connect(this.masterGain);
+        body.start(now);
+        body.stop(now + 0.18);
+      }
+
+      // 탐탐 드럼 (스몰/미들/플로어 탐 공명)
+      playTom(now, startFreq, endFreq, duration, vel) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(startFreq, now);
+        osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration * 0.65);
+
+        gain.gain.setValueAtTime(0.95 * vel, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + duration + 0.04);
+
+        // 스틱 어택감
+        const attack = this.ctx.createOscillator();
+        const attackGain = this.ctx.createGain();
+        attack.type = 'triangle';
+        attack.frequency.setValueAtTime(startFreq * 2.2, now);
+        attack.frequency.exponentialRampToValueAtTime(startFreq, now + 0.03);
+        attackGain.gain.setValueAtTime(0.32 * vel, now);
+        attackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+        attack.connect(attackGain);
+        attackGain.connect(this.masterGain);
+        attack.start(now);
+        attack.stop(now + 0.05);
+      }
+
+      // 하이햇 심벌 (경쾌하고 짧은 금속성 치찰음)
+      playHiHat(now, vel) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(6800, now);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.55 * vel, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        noise.connect(hp);
+        hp.connect(gain);
+        gain.connect(this.masterGain);
+        noise.start(now);
+        noise.stop(now + 0.11);
+
+        // 금속 배음
+        const ratios = [296, 412, 540, 780];
+        ratios.forEach(freq => {
+          const osc = this.ctx.createOscillator();
+          const oGain = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq * 4, now);
+          oGain.gain.setValueAtTime(0.045 * vel, now);
+          oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+          osc.connect(hp);
+          osc.start(now);
+          osc.stop(now + 0.085);
+        });
+      }
+
+      // 크래시 심벌 (화려하고 풍성한 브론즈 울림)
+      playCrash(now, vel) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(3400, now);
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'peaking';
+        bp.frequency.setValueAtTime(7500, now);
+        bp.gain.setValueAtTime(6, now);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.62 * vel, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+
+        noise.connect(hp);
+        hp.connect(bp);
+        bp.connect(gain);
+        gain.connect(this.masterGain);
+        noise.start(now);
+        noise.stop(now + 1.5);
+
+        // 브론즈 심벌 메탈릭 오버톤
+        [310, 445, 587, 835, 1120].forEach(f => {
+          const osc = this.ctx.createOscillator();
+          const og = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(f * 2.5, now);
+          og.gain.setValueAtTime(0.03 * vel, now);
+          og.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+          osc.connect(hp);
+          osc.start(now);
+          osc.stop(now + 0.95);
+        });
+      }
+
+      // 라이드 심벌 (또렷한 핑 사운드 + 부드러운 잔향)
+      playRide(now, vel) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(5200, now);
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.32 * vel, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+        noise.connect(hp);
+        hp.connect(nGain);
+        nGain.connect(this.masterGain);
+        noise.start(now);
+        noise.stop(now + 0.8);
+
+        // 라이드 핑 톤
+        [1320, 2180, 3450].forEach((f, idx) => {
+          const osc = this.ctx.createOscillator();
+          const og = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, now);
+          og.gain.setValueAtTime((idx === 0 ? 0.18 : 0.09) * vel, now);
+          og.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+          osc.connect(og);
+          og.connect(this.masterGain);
+          osc.start(now);
+          osc.stop(now + 0.7);
+        });
+      }
+
+      // 리듬 반주용 가벼운 우드블록/베이스 클릭
+      playGroovePulse(step) {
+        this.init();
+        const now = this.ctx.currentTime;
+        // 8스텝(4박자 8분음표) 신나는 팝/록 그루브 가이드
+        if (step % 2 === 0) {
+          const isAccent = step === 0;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(isAccent ? 880 : 620, now);
+          osc.frequency.exponentialRampToValueAtTime(isAccent ? 440 : 310, now + 0.04);
+          gain.gain.setValueAtTime(isAccent ? 0.14 : 0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+          osc.connect(gain);
+          gain.connect(this.masterGain);
+          osc.start(now);
+          osc.stop(now + 0.06);
+        }
+      }
+    }
+
+    const drumAudio = new AcousticDrumEngine();
+
+    // -------------------------------------------------------------------------
+    // 3. 어쿠스틱 드럼 세트 정의 (19:6 중앙 맨 앞 배치)
+    // -------------------------------------------------------------------------
+    const DRUMS = [
+      {
+        id: 'crash',
+        name: '크래시',
+        key: 'a',
+        type: 'cymbal',
+        xPct: 24,
+        yPct: 26,
+        wPct: 14.5,
+        hPct: 33,
+        color: '#fde047',
+        word: 'CRASH!'
+      },
+      {
+        id: 'hihat',
+        name: '하이햇',
+        key: 's',
+        type: 'cymbal',
+        xPct: 16,
+        yPct: 58,
+        wPct: 13.5,
+        hPct: 30,
+        color: '#facc15',
+        word: 'TSSS!'
+      },
+      {
+        id: 'snare',
+        name: '스네어',
+        key: 'd',
+        type: 'snare',
+        xPct: 31,
+        yPct: 68,
+        wPct: 14.5,
+        hPct: 36,
+        color: '#fb7185',
+        word: 'SNAP!'
+      },
+      {
+        id: 'tomHigh',
+        name: '스몰 탐',
+        key: 'f',
+        type: 'tom',
+        xPct: 41.5,
+        yPct: 34,
+        wPct: 13.2,
+        hPct: 34,
+        color: '#38bdf8',
+        word: 'DUM!'
+      },
+      {
+        id: 'kick',
+        name: '베이스 킥',
+        key: ' ',
+        type: 'kick',
+        xPct: 50,
+        yPct: 75,
+        wPct: 18.5,
+        hPct: 48,
+        color: '#f97316',
+        word: 'BOOM!'
+      },
+      {
+        id: 'tomMid',
+        name: '미들 탐',
+        key: 'j',
+        type: 'tom',
+        xPct: 58.5,
+        yPct: 34,
+        wPct: 13.8,
+        hPct: 35,
+        color: '#60a5fa',
+        word: 'DOM!'
+      },
+      {
+        id: 'tomFloor',
+        name: '플로어 탐',
+        key: 'k',
+        type: 'tom',
+        xPct: 69.5,
+        yPct: 68,
+        wPct: 15.5,
+        hPct: 39,
+        color: '#a78bfa',
+        word: 'BOONG!'
+      },
+      {
+        id: 'ride',
+        name: '라이드',
+        key: 'l',
+        type: 'cymbal',
+        xPct: 77,
+        yPct: 28,
+        wPct: 15.5,
+        hPct: 35,
+        color: '#fcd34d',
+        word: 'PING!'
+      }
+    ];
+
+    /**
+     * 어쿠스틱 드럼 SVG 생성기
+     * (고급 체리 레드/우드 쉘, 크롬 림, 브론즈 심벌 질감 표현)
+     */
+    function createDrumSVG(drum) {
+      if (drum.type === 'cymbal') {
+        const gradId = `cym-${drum.id}`;
+        return `
+          <svg viewBox="0 0 180 120" aria-hidden="true">
+            <defs>
+              <radialGradient id="${gradId}" cx="45%" cy="40%" r="58%">
+                <stop offset="0%" stop-color="#fef9c3"/>
+                <stop offset="28%" stop-color="#facc15"/>
+                <stop offset="68%" stop-color="#ca8a04"/>
+                <stop offset="100%" stop-color="#854d0e"/>
+              </radialGradient>
+            </defs>
+            <!-- 스탠드 기둥 -->
+            <line x1="90" y1="62" x2="90" y2="122" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+            <!-- 심벌 원판 -->
+            <ellipse cx="90" cy="58" rx="82" ry="44" fill="url(#${gradId})" stroke="#fef08a" stroke-width="2.5"/>
+            <!-- 미세한 브론즈 홈 -->
+            <ellipse cx="90" cy="58" rx="64" ry="33" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+            <ellipse cx="90" cy="58" rx="45" ry="23" fill="none" stroke="rgba(120,53,15,0.3)" stroke-width="1.2"/>
+            <!-- 심벌 벨 -->
+            <ellipse cx="90" cy="54" rx="22" ry="12" fill="#fde047" stroke="#a16207" stroke-width="1.8"/>
+            <circle cx="90" cy="52" r="4.5" fill="#475569" stroke="#e2e8f0" stroke-width="1.5"/>
+          </svg>
+        `;
+      }
+
+      if (drum.type === 'kick') {
+        return `
+          <svg viewBox="0 0 220 200" aria-hidden="true">
+            <defs>
+              <linearGradient id="kick-shell" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#7f1d1d"/>
+                <stop offset="50%" stop-color="#dc2626"/>
+                <stop offset="100%" stop-color="#7f1d1d"/>
+              </linearGradient>
+              <radialGradient id="kick-head" cx="50%" cy="42%" r="55%">
+                <stop offset="0%" stop-color="#1e293b"/>
+                <stop offset="75%" stop-color="#0f172a"/>
+                <stop offset="100%" stop-color="#020617"/>
+              </radialGradient>
+            </defs>
+            <!-- 좌우 다리(스퍼) -->
+            <line x1="25" y1="145" x2="8" y2="188" stroke="#cbd5e1" stroke-width="6" stroke-linecap="round"/>
+            <line x1="195" y1="145" x2="212" y2="188" stroke="#cbd5e1" stroke-width="6" stroke-linecap="round"/>
+            <!-- 원목 후프 & 바디 -->
+            <circle cx="110" cy="102" r="88" fill="url(#kick-shell)" stroke="#f8fafc" stroke-width="5"/>
+            <circle cx="110" cy="102" r="78" fill="url(#kick-head)" stroke="#fbbf24" stroke-width="2.5"/>
+            <!-- 사운드 홀 -->
+            <circle cx="144" cy="134" r="18" fill="#000000" stroke="#64748b" stroke-width="2.5"/>
+            <!-- 중앙 어쿠스틱 로고 -->
+            <text x="110" y="96" text-anchor="middle" fill="#fef08a" font-size="22" font-weight="900" font-family="Jua, sans-serif" letter-spacing="2">ACOUSTIC</text>
+            <text x="110" y="116" text-anchor="middle" fill="#f87171" font-size="13" font-weight="800" letter-spacing="3">DRUMS</text>
+            <!-- 크롬 러그 -->
+            <circle cx="110" cy="20" r="4" fill="#e2e8f0"/>
+            <circle cx="110" cy="184" r="4" fill="#e2e8f0"/>
+            <circle cx="28" cy="102" r="4" fill="#e2e8f0"/>
+            <circle cx="192" cy="102" r="4" fill="#e2e8f0"/>
+          </svg>
+        `;
+      }
+
+      // 스네어 & 탐탐 드럼 (광택 레드 우드 쉘 + 코팅 화이트 헤드 + 크롬 림)
+      const isSnare = drum.type === 'snare';
+      const shellStart = isSnare ? '#94a3b8' : '#991b1b';
+      const shellMid   = isSnare ? '#f1f5f9' : '#ef4444';
+      const shellEnd   = isSnare ? '#475569' : '#7f1d1d';
+      const gradId = `shell-${drum.id}`;
+      const headId = `head-${drum.id}`;
+
+      return `
+        <svg viewBox="0 0 180 155" aria-hidden="true">
+          <defs>
+            <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="${shellStart}"/>
+              <stop offset="45%" stop-color="${shellMid}"/>
+              <stop offset="100%" stop-color="${shellEnd}"/>
+            </linearGradient>
+            <radialGradient id="${headId}" cx="48%" cy="42%" r="55%">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="72%" stop-color="#f1f5f9"/>
+              <stop offset="100%" stop-color="#cbd5e1"/>
+            </radialGradient>
+          </defs>
+          <!-- 드럼 원통 쉘 -->
+          <path d="M 18 58 L 18 112 A 72 34 0 0 0 162 112 L 162 58 Z" fill="url(#${gradId})" stroke="#e2e8f0" stroke-width="2.5"/>
+          <!-- 크롬 러그 디테일 -->
+          <rect x="34" y="76" width="8" height="20" rx="3" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
+          <rect x="86" y="84" width="8" height="22" rx="3" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
+          <rect x="138" y="76" width="8" height="20" rx="3" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
+          <!-- 상단 크롬 림 & 드럼 헤드 -->
+          <ellipse cx="90" cy="58" rx="74" ry="38" fill="#cbd5e1" stroke="#f8fafc" stroke-width="3"/>
+          <ellipse cx="90" cy="58" rx="66" ry="33" fill="url(#${headId})" stroke="#94a3b8" stroke-width="1.5"/>
+          <!-- 헤드 중앙 타격 포인트 링 -->
+          <ellipse cx="90" cy="58" rx="22" ry="11" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" stroke-dasharray="4 3"/>
+        </svg>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. 게임 상태 & 드럼 UI 빌드
+    // -------------------------------------------------------------------------
+    const stageEl = document.getElementById('stage');
+    const drumKitLayer = document.getElementById('drum-kit-layer');
+    const fxCanvas = document.getElementById('fx-canvas');
+    const fxCtx = fxCanvas.getContext('2d');
+    const hitCountEl = document.getElementById('hit-count');
+    const comboCountEl = document.getElementById('combo-count');
+
+    let hitCount = 0;
+    let comboCount = 0;
+    let lastHitTime = 0;
+    const drumElements = new Map();
+    const drumHitTimers = new Map();
+
+    // 시각 이펙트 배열 (충격파, 파티클, 타격 텍스트, 터치용 가상 스틱)
+    let shockwaves = [];
+    let particles = [];
+    let floatingWords = [];
+    let virtualSticks = []; // 터치/마우스/키보드 타격 시 잠깐 나타나는 드럼 스틱
+
+    // 드럼 패드 DOM 생성 및 멀티터치/마우스 이벤트 연결
+    function buildDrumKit() {
+      drumKitLayer.innerHTML = '';
+      DRUMS.forEach(drum => {
+        const pad = document.createElement('div');
+        pad.className = `drum-pad ${drum.type === 'cymbal' ? 'cymbal' : ''}`;
+        pad.dataset.drumId = drum.id;
+        pad.style.left = `${drum.xPct}%`;
+        pad.style.top = `${drum.yPct}%`;
+        pad.style.width = `${drum.wPct}%`;
+        pad.style.height = `${drum.hPct}%`;
+        pad.innerHTML = `
+          ${createDrumSVG(drum)}
+          <span class="drum-label">${drum.name}</span>
+        `;
+
+        // 멀티터치 + 마우스 모두 즉시 반응 (pointerdown은 다중 손가락 터치 지원)
+        pad.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          const rect = stageEl.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          triggerDrumHit(drum.id, px, py, 1.0, true);
+        });
+
+        drumKitLayer.appendChild(pad);
+        drumElements.set(drum.id, pad);
+      });
+    }
+
+    /**
+     * 드럼 타격 실행 (모션 / 멀티터치 / 마우스 / 키보드 공통)
+     */
+    function triggerDrumHit(drumId, x, y, velocity = 1.0, showVirtualStick = false) {
+      const drum = DRUMS.find(d => d.id === drumId);
+      if (!drum) return;
+
+      // 1) 어쿠스틱 드럼 소리 재생
+      drumAudio.play(drumId, velocity);
+
+      // 2) 카운터 & 연속 리듬(콤보) 업데이트
+      const now = performance.now();
+      hitCount++;
+      if (now - lastHitTime < 1400) {
+        comboCount++;
+      } else {
+        comboCount = 1;
+      }
+      lastHitTime = now;
+      hitCountEl.textContent = hitCount;
+      comboCountEl.textContent = comboCount;
+
+      // 3) 드럼 패드 바운스 애니메이션
+      const pad = drumElements.get(drumId);
+      if (pad) {
+        pad.classList.remove('hit');
+        void pad.offsetWidth; // 리플로우 강제로 연타 시 즉시 재실행
+        pad.classList.add('hit');
+        clearTimeout(drumHitTimers.get(drumId));
+        drumHitTimers.set(drumId, setTimeout(() => {
+          pad.classList.remove('hit');
+        }, 115));
+      }
+
+      // 4) 좌표 보정 (키보드 입력 등으로 좌표가 없을 때 드럼 중앙 사용)
+      const w = fxCanvas.width;
+      const h = fxCanvas.height;
+      const hitX = (typeof x === 'number') ? x : (drum.xPct / 100) * w;
+      const hitY = (typeof y === 'number') ? y : (drum.yPct / 100) * h;
+
+      // 5) 충격파 링 & 불꽃 파티클 & 타격 텍스트 생성
+      shockwaves.push({
+        x: hitX,
+        y: hitY,
+        radius: 14,
+        maxRadius: Math.max(w, h) * 0.11,
+        alpha: 0.95,
+        color: drum.color
+      });
+
+      const sparkCount = 12;
+      for (let i = 0; i < sparkCount; i++) {
+        const angle = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.4;
+        const speed = 2.5 + Math.random() * 5.2;
+        particles.push({
+          x: hitX,
+          y: hitY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 1.5,
+          size: 3 + Math.random() * 4,
+          alpha: 1,
+          color: i % 2 === 0 ? drum.color : '#ffffff'
+        });
+      }
+
+      floatingWords.push({
+        x: hitX,
+        y: hitY - 18,
+        text: drum.word,
+        color: drum.color,
+        alpha: 1,
+        scale: 0.85
+      });
+
+      // 6) 터치/마우스/키보드 타격 시에도 스틱이 때리는 모션 연출
+      if (showVirtualStick) {
+        const fromLeft = hitX < w * 0.5;
+        virtualSticks.push({
+          tipX: hitX,
+          tipY: hitY,
+          angle: fromLeft ? -0.55 : Math.PI + 0.55,
+          life: 1.0
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. 카메라 거울 배경 + MediaPipe 양손 손끝 드럼 스틱 추적
+    // -------------------------------------------------------------------------
+    const videoEl = document.getElementById('webcam-video');
+    const camBtn = document.getElementById('btn-camera');
+    const camText = document.getElementById('cam-text');
+    const camIcon = document.getElementById('cam-icon');
+    const camBadge = document.getElementById('camera-status-badge');
+
+    let isCameraOn = false;
+    let mediaStream = null;
+    let handsModel = null;
+    let isProcessingFrame = false;
+
+    // 추적된 양손 데이터 (최대 2손)
+    // 각 손: { tipX, tipY, baseX, baseY, prevY, active, lastHitMap }
+    let trackedHands = [
+      { active: false, tipX: 0, tipY: 0, baseX: 0, baseY: 0, prevY: 0, insideDrums: new Set(), cooldowns: new Map() },
+      { active: false, tipX: 0, tipY: 0, baseX: 0, baseY: 0, prevY: 0, insideDrums: new Set(), cooldowns: new Map() }
+    ];
+
+    function initMediaPipeHands() {
+      if (handsModel || typeof Hands === 'undefined') return;
+      handsModel = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+      handsModel.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.62,
+        minTrackingConfidence: 0.55
+      });
+      handsModel.onResults(onHandResults);
+    }
+
+    function onHandResults(results) {
+      const w = fxCanvas.width;
+      const h = fxCanvas.height;
+
+      // 일단 두 손 비활성화 후 감지된 손 업데이트
+      trackedHands[0].active = false;
+      trackedHands[1].active = false;
+
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        return;
+      }
+
+      const now = performance.now();
+
+      results.multiHandLandmarks.forEach((landmarks, idx) => {
+        if (idx > 1) return;
+        const hand = trackedHands[idx];
+
+        // 거울 반전(scaleX(-1))이므로 x좌표는 (1 - landmark.x) 사용
+        const indexTip = landmarks[8];  // 검지 손끝 (드럼 스틱 끝 위치)
+        const wrist    = landmarks[0];  // 손목 (스틱 각도 계산용)
+        const middleMcp = landmarks[9]; // 손바닥 중앙
+
+        const tipX = (1 - indexTip.x) * w;
+        const tipY = indexTip.y * h;
+        const baseX = (1 - (wrist.x * 0.65 + middleMcp.x * 0.35)) * w;
+        const baseY = (wrist.y * 0.65 + middleMcp.y * 0.35) * h;
+
+        const dy = hand.active ? (tipY - hand.tipY) : 0;
+
+        hand.prevY = hand.tipY;
+        hand.tipX = tipX;
+        hand.tipY = tipY;
+        hand.baseX = baseX;
+        hand.baseY = baseY;
+        hand.active = true;
+
+        // 드럼 충돌 판정 (양손 독립적 처리)
+        checkHandDrumCollision(hand, dy, now, w, h);
+      });
+    }
+
+    /**
+     * 손끝 드럼 스틱과 각 드럼 패드 사이의 충돌 판정
+     */
+    function checkHandDrumCollision(hand, dy, now, w, h) {
+      DRUMS.forEach(drum => {
+        const cx = (drum.xPct / 100) * w;
+        const cy = (drum.yPct / 100) * h;
+        const rx = (drum.wPct / 100) * w * 0.52;
+        const ry = (drum.hPct / 100) * h * 0.52;
+
+        // 타원형 충돌 검사
+        const nx = (hand.tipX - cx) / rx;
+        const ny = (hand.tipY - cy) / ry;
+        const isInside = (nx * nx + ny * ny) <= 1.0;
+
+        const wasInside = hand.insideDrums.has(drum.id);
+        const lastHit = hand.cooldowns.get(drum.id) || 0;
+        const cooldownPassed = (now - lastHit) > 155;
+
+        // 1) 드럼 영역에 새로 진입했거나, 2) 영역 안에서 빠르게 아래로 내리칠 때 타격!
+        if (isInside && cooldownPassed && (!wasInside || dy > 10)) {
+          const vel = Math.min(1.15, Math.max(0.65, 0.75 + Math.abs(dy) * 0.025));
+          triggerDrumHit(drum.id, hand.tipX, hand.tipY, vel, false);
+          hand.cooldowns.set(drum.id, now);
+        }
+
+        if (isInside) {
+          hand.insideDrums.add(drum.id);
+        } else {
+          hand.insideDrums.delete(drum.id);
+        }
+      });
+    }
+
+    async function toggleCamera() {
+      drumAudio.init();
+      if (isCameraOn) {
+        stopCamera();
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('이 브라우저에서는 카메라를 지원하지 않습니다. 터치나 마우스로 연주해 보세요!');
+        return;
+      }
+
+      try {
+        camText.textContent = '카메라 연결 중...';
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+
+        videoEl.srcObject = mediaStream;
+        await videoEl.play();
+        videoEl.classList.add('visible');
+
+        isCameraOn = true;
+        camBtn.classList.add('active');
+        camIcon.textContent = '🟢';
+        camText.textContent = '모션 카메라 끄기';
+        camBadge.classList.remove('hidden');
+
+        initMediaPipeHands();
+        showToast('카메라 켜짐! 양손을 흔들어 드럼을 쳐보세요 (터치도 동시에 가능해요)');
+        processVideoLoop();
+      } catch (err) {
+        console.error('카메라 시작 실패:', err);
+        camText.textContent = '모션 카메라 켜기';
+        showToast('카메라 권한이 필요해요. 권한 없이도 터치·마우스로 신나게 연주할 수 있어요!', 3400);
+      }
+    }
+
+    function stopCamera() {
+      isCameraOn = false;
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        mediaStream = null;
+      }
+      videoEl.srcObject = null;
+      videoEl.classList.remove('visible');
+      trackedHands[0].active = false;
+      trackedHands[1].active = false;
+
+      camBtn.classList.remove('active');
+      camIcon.textContent = '📷';
+      camText.textContent = '모션 카메라 켜기';
+      camBadge.classList.add('hidden');
+      showToast('카메라를 껐습니다. 터치와 마우스로 계속 연주하세요!');
+    }
+
+    async function processVideoLoop() {
+      if (!isCameraOn) return;
+      if (handsModel && videoEl.readyState >= 2 && !isProcessingFrame) {
+        isProcessingFrame = true;
+        try {
+          await handsModel.send({ image: videoEl });
+        } catch (e) {
+          // 프레임 처리 중 일시적 오류 무시
+        } finally {
+          isProcessingFrame = false;
+        }
+      }
+      requestAnimationFrame(processVideoLoop);
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. 캔버스 렌더링: 손끝 드럼 스틱 & 타격 이펙트
+    // -------------------------------------------------------------------------
+    function resizeCanvas() {
+      const rect = stageEl.getBoundingClientRect();
+      fxCanvas.width = Math.max(1, Math.floor(rect.width));
+      fxCanvas.height = Math.max(1, Math.floor(rect.height));
+    }
+
+    /**
+     * 나무 질감의 리얼한 어쿠스틱 드럼 스틱 그리기
+     * (tipX, tipY가 정확히 손끝 위치에 오도록 배치)
+     */
+    function drawDrumStick(ctx, tipX, tipY, angle, length, glowColor = '#fde047', alpha = 1) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(tipX, tipY);
+      ctx.rotate(angle);
+
+      // 스틱 그림자
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 4;
+
+      // 스틱 몸통 (히코리 우드 그라데이션)
+      const grad = ctx.createLinearGradient(0, -6, length, 6);
+      grad.addColorStop(0, '#fef3c7');
+      grad.addColorStop(0.55, '#d97706');
+      grad.addColorStop(1, '#92400e');
+
+      ctx.beginPath();
+      ctx.moveTo(6, -3.2);
+      ctx.lineTo(length, -6.5);
+      ctx.arc(length, 0, 6.5, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(6, 3.2);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // 그립 테이프 (손잡이 부분)
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(length * 0.62, -5.8, length * 0.28, 11.6);
+      ctx.fillStyle = glowColor;
+      ctx.fillRect(length * 0.62, -5.8, 5, 11.6);
+
+      // 드럼 스틱 팁 (손끝 위치의 반짝이는 우드 팁)
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 8.5, 5.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#fffbeb';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = glowColor;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function renderLoop() {
+      const w = fxCanvas.width;
+      const h = fxCanvas.height;
+      fxCtx.clearRect(0, 0, w, h);
+
+      // 1) 충격파 링 렌더링
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.radius += (sw.maxRadius - sw.radius) * 0.22 + 2;
+        sw.alpha -= 0.055;
+        if (sw.alpha <= 0) {
+          shockwaves.splice(i, 1);
+          continue;
+        }
+        fxCtx.save();
+        fxCtx.beginPath();
+        fxCtx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+        fxCtx.strokeStyle = sw.color;
+        fxCtx.globalAlpha = sw.alpha;
+        fxCtx.lineWidth = 5 * sw.alpha;
+        fxCtx.stroke();
+        fxCtx.restore();
+      }
+
+      // 2) 스파크 파티클 렌더링
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.16; // 중력
+        p.alpha -= 0.04;
+        if (p.alpha <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+        fxCtx.save();
+        fxCtx.globalAlpha = p.alpha;
+        fxCtx.fillStyle = p.color;
+        fxCtx.beginPath();
+        fxCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        fxCtx.fill();
+        fxCtx.restore();
+      }
+
+      // 3) 타격 텍스트(BOOM!, SNAP! 등) 렌더링
+      for (let i = floatingWords.length - 1; i >= 0; i--) {
+        const fw = floatingWords[i];
+        fw.y -= 1.4;
+        fw.scale += 0.025;
+        fw.alpha -= 0.035;
+        if (fw.alpha <= 0) {
+          floatingWords.splice(i, 1);
+          continue;
+        }
+        fxCtx.save();
+        fxCtx.globalAlpha = fw.alpha;
+        fxCtx.translate(fw.x, fw.y);
+        fxCtx.scale(fw.scale, fw.scale);
+        fxCtx.font = `900 ${Math.max(16, Math.floor(w * 0.018))}px "Jua", sans-serif`;
+        fxCtx.textAlign = 'center';
+        fxCtx.lineWidth = 4;
+        fxCtx.strokeStyle = 'rgba(0,0,0,0.8)';
+        fxCtx.strokeText(fw.text, 0, 0);
+        fxCtx.fillStyle = fw.color;
+        fxCtx.fillText(fw.text, 0, 0);
+        fxCtx.restore();
+      }
+
+      // 4) 터치/마우스 타격 시 가상 스틱 렌더링
+      const stickLen = Math.max(85, Math.min(165, w * 0.12));
+      for (let i = virtualSticks.length - 1; i >= 0; i--) {
+        const vs = virtualSticks[i];
+        vs.life -= 0.085;
+        if (vs.life <= 0) {
+          virtualSticks.splice(i, 1);
+          continue;
+        }
+        const bounceOffset = (1 - vs.life) * 22;
+        drawDrumStick(fxCtx, vs.tipX, vs.tipY - bounceOffset, vs.angle, stickLen, '#38bdf8', vs.life);
+      }
+
+      // 5) 카메라 양손 손끝 위치에 드럼 스틱 그리기
+      trackedHands.forEach((hand, idx) => {
+        if (!hand.active) return;
+        const angle = Math.atan2(hand.baseY - hand.tipY, hand.baseX - hand.tipX);
+        const glow = idx === 0 ? '#fde047' : '#38bdf8';
+        drawDrumStick(fxCtx, hand.tipX, hand.tipY, angle, stickLen * 1.1, glow, 0.98);
+      });
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. 리듬 반주 (보통 빠르게: 115 BPM, 제한시간 없음)
+    // -------------------------------------------------------------------------
+    const grooveBtn = document.getElementById('btn-groove');
+    const grooveText = document.getElementById('groove-text');
+    let isGroovePlaying = false;
+    let grooveTimer = null;
+    let grooveStep = 0;
+
+    function toggleGroove() {
+      drumAudio.init();
+      if (isGroovePlaying) {
+        stopGroove();
+      } else {
+        startGroove();
+      }
+    }
+
+    function startGroove() {
+      isGroovePlaying = true;
+      grooveStep = 0;
+      grooveBtn.classList.add('active');
+      grooveText.textContent = '리듬 반주 끄기';
+
+      // 115 BPM 8분음표 간격 (~261ms)
+      const intervalMs = (60 / 115 / 2) * 1000;
+      playGrooveStep();
+      grooveTimer = setInterval(playGrooveStep, intervalMs);
+      showToast('보통 빠르게 (115 BPM) 리듬 가이드 시작! 박자에 맞춰 자유롭게 연주하세요 🎵');
+    }
+
+    function playGrooveStep() {
+      drumAudio.playGroovePulse(grooveStep);
+      // 4박자 점등 표시 업데이트
+      if (grooveStep % 2 === 0) {
+        const beatIdx = (grooveStep / 2) % 4;
+        for (let i = 0; i < 4; i++) {
+          const dot = document.getElementById(`beat-${i}`);
+          if (dot) dot.classList.toggle('active', i === beatIdx);
+        }
+      }
+      grooveStep = (grooveStep + 1) % 8;
+    }
+
+    function stopGroove() {
+      isGroovePlaying = false;
+      clearInterval(grooveTimer);
+      grooveTimer = null;
+      grooveBtn.classList.remove('active');
+      grooveText.textContent = '리듬 반주 (115 BPM)';
+      for (let i = 0; i < 4; i++) {
+        const dot = document.getElementById(`beat-${i}`);
+        if (dot) dot.classList.remove('active');
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. '다시 연주 하기' 버튼 및 키보드 단축키
+    // -------------------------------------------------------------------------
+    function resetSession() {
+      drumAudio.init();
+      hitCount = 0;
+      comboCount = 0;
+      lastHitTime = 0;
+      hitCountEl.textContent = '0';
+      comboCountEl.textContent = '0';
+
+      shockwaves = [];
+      particles = [];
+      floatingWords = [];
+      virtualSticks = [];
+
+      // 반주가 켜져 있으면 첫 박자부터 깔끔하게 재시작
+      if (isGroovePlaying) {
+        stopGroove();
+        startGroove();
+      }
+
+      // 가벼운 시작 심벌 사운드
+      drumAudio.play('hihat', 0.65);
+      showToast('새롭게 연주를 시작합니다! 신나게 드럼을 쳐보세요 🥁');
+    }
+
+    // 이벤트 바인딩
+    document.getElementById('btn-restart').addEventListener('click', resetSession);
+    camBtn.addEventListener('click', toggleCamera);
+    grooveBtn.addEventListener('click', toggleGroove);
+
+    // 키보드 연주 지원 (노트북 사용자 편의)
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      const key = e.key.toLowerCase();
+      const matched = DRUMS.find(d => d.key === key);
+      if (matched) {
+        e.preventDefault();
+        triggerDrumHit(matched.id, undefined, undefined, 1.0, true);
+      }
+    });
+
+    // 화면 크기 변경 시 캔버스 반응형 리사이즈
+    window.addEventListener('resize', resizeCanvas);
+
+    // 초기 실행
+    window.onload = function () {
+      buildDrumKit();
+      resizeCanvas();
+      renderLoop();
+      showToast('드럼을 터치하거나 [모션 카메라 켜기]를 눌러 양손으로 연주해 보세요!', 3200);
+    };
+  </script>
+</body>
+</html>
